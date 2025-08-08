@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Interactive IV Drip — SVG Rate Visualiser</title>
+  <style>
+    :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial;margin:0}
+    body{padding:18px;background:#f6f7fb;color:#111}
+    h1{font-size:20px;margin:0 0 12px}
+    .layout{display:grid;grid-template-columns:360px 1fr;gap:18px}
+    .panel{background:#fff;border-radius:12px;padding:14px;box-shadow:0 6px 18px rgba(20,20,60,0.06)}
+    label{display:block;font-size:13px;margin-bottom:6px}
+    input[type=number],select,input[type=text]{width:100%;padding:8px;border-radius:8px;border:1px solid #e2e6ef;font-size:14px}
+    .row{display:flex;gap:8px}
+    .small{width:50%}
+    .stats{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+    .stat{flex:1 1 140px;background:#f2f6ff;padding:10px;border-radius:8px}
+    .stat strong{display:block;font-size:18px}
+    .svgwrap{display:flex;align-items:center;justify-content:center;height:520px}
+    /* SVG styles */
+    svg{max-width:100%;height:100%}
+    .bag{fill:#e9f1ff;stroke:#b6d0ff;stroke-width:2}
+    .tube{stroke:#c8cdd8;stroke-width:10;stroke-linecap:round;fill:none}
+    .drop{fill:#2f6fff}
+    .controls-footer{margin-top:12px;font-size:13px;color:#555}
+    .muted{color:#6b7280;font-size:13px}
+    .btn{background:#2563eb;color:white;padding:8px 12px;border-radius:8px;border:none;cursor:pointer}
+  </style>
+</head>
+<body>
+  <h1>Interactive IV Drip — SVG Rate Visualiser</h1>
+  <div class="layout">
+    <div class="panel" id="controls">
+      <label for="bagSize">IV bag size (ml)</label>
+      <input id="bagSize" type="number" min="1" value="500" />
+
+      <label for="infusionRate">Infusion rate (ml / hour)</label>
+      <input id="infusionRate" type="number" min="0" value="125" />
+
+      <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
+        <label style="margin:0">Or set drops per minute</label>
+        <input id="manualDrops" type="checkbox" style="transform:scale(1.2)" />
+      </div>
+      <div style="margin-top:8px">
+        <input id="dropsPerMinManual" type="number" min="0" value="" placeholder="Enter drops/min" disabled />
+      </div>
+
+      <label style="margin-top:12px">Drop factor / tubing (drops per ml)</label>
+      <div class="row" style="margin-bottom:8px">
+        <select id="dropFactorSelect">
+          <option value="60">Microdrip — 60 drops/ml (common micro)</option>
+          <option value="20">Macrodrip — 20 drops/ml (typical)</option>
+          <option value="15">Macrodrip — 15 drops/ml</option>
+          <option value="10">Macrodrip — 10 drops/ml</option>
+          <option value="custom">Custom...</option>
+        </select>
+        <input id="dropFactorCustom" type="number" min="1" placeholder="drops/ml" style="width:120px" disabled />
+      </div>
+
+      <label>Needle / cannula size mode</label>
+      <div class="row">
+        <select id="needleMode">
+          <option value="micro">Micro (microdrip)</option>
+          <option value="macro">Macro (macrodrip)</option>
+          <option value="custom">Custom</option>
+        </select>
+        <input id="needleLabel" type="text" placeholder="e.g. 24G, 20G" />
+      </div>
+
+      <div class="stats" aria-live="polite">
+        <div class="stat">
+          <div class="muted">Drops / minute</div>
+          <strong id="dropsPerMin">—</strong>
+        </div>
+        <div class="stat">
+          <div class="muted">ml / hour</div>
+          <strong id="mlPerHour">—</strong>
+        </div>
+        <div class="stat">
+          <div class="muted">Time to empty</div>
+          <strong id="timeToEmpty">—</strong>
+        </div>
+        <div class="stat">
+          <div class="muted">Remaining drops in bag</div>
+          <strong id="totalDrops">—</strong>
+        </div>
+      </div>
+
+      <div class="controls-footer">
+        Tip: change the bag size, infusion rate, or drop factor. Toggle "drops per minute" to enter drops directly.
+      </div>
+    </div>
+
+    <div class="panel svgwrap">
+      <!-- Interactive SVG visualisation of an IV bag, tubing and drops -->
+      <svg id="ivSvg" viewBox="0 0 400 520" aria-label="Interactive IV drip">
+        <!-- Bag -->
+        <rect x="130" y="14" width="140" height="200" rx="10" class="bag" />
+        <rect x="150" y="28" width="100" height="24" rx="6" fill="#fff" opacity="0.45" />
+        <text x="200" y="120" text-anchor="middle" font-size="16" fill="#1f2937" id="bagText">500 ml</text>
+
+        <!-- Hanger hole -->
+        <circle cx="200" cy="10" r="6" fill="#9aa6d6" />
+
+        <!-- Tube path -->
+        <path id="tubePath" d="M200 214 C200 260, 200 320, 240 360 L240 420" class="tube" />
+
+        <!-- Connector / drip chamber -->
+        <ellipse cx="200" cy="245" rx="22" ry="28" fill="#fff" stroke="#cfd8ff" stroke-width="2" />
+        <rect x="190" y="230" width="20" height="30" rx="8" fill="#eef5ff" />
+
+        <!-- Area where drops will appear -->
+        <g id="dropLayer" transform="translate(220,300)"></g>
+
+        <!-- Bottom cannula -->
+        <circle cx="240" cy="420" r="6" fill="#d1d5db" />
+      </svg>
+    </div>
+  </div>
+
+  <script>
+    // Controls
+    const bagSizeInput = document.getElementById('bagSize');
+    const infusionRateInput = document.getElementById('infusionRate');
+    const dropFactorSelect = document.getElementById('dropFactorSelect');
+    const dropFactorCustom = document.getElementById('dropFactorCustom');
+    const dropsPerMinEl = document.getElementById('dropsPerMin');
+    const mlPerHourEl = document.getElementById('mlPerHour');
+    const timeToEmptyEl = document.getElementById('timeToEmpty');
+    const totalDropsEl = document.getElementById('totalDrops');
+    const bagText = document.getElementById('bagText');
+    const manualDropsCheck = document.getElementById('manualDrops');
+    const dropsPerMinManual = document.getElementById('dropsPerMinManual');
+    const dropLayer = document.getElementById('dropLayer');
+    const needleMode = document.getElementById('needleMode');
+    const needleLabel = document.getElementById('needleLabel');
+
+    let dropFactor = parseFloat(dropFactorSelect.value);
+    let dropIntervalHandle = null;
+
+    function updateDropFactorUI(){
+      if(dropFactorSelect.value === 'custom'){
+        dropFactorCustom.disabled = false;
+        if(dropFactorCustom.value) dropFactor = parseFloat(dropFactorCustom.value);
+      } else {
+        dropFactorCustom.disabled = true;
+        dropFactor = parseFloat(dropFactorSelect.value);
+      }
+      computeAndRender();
+    }
+
+    dropFactorSelect.addEventListener('change', updateDropFactorUI);
+    dropFactorCustom.addEventListener('input', updateDropFactorUI);
+
+    manualDropsCheck.addEventListener('change', ()=>{
+      dropsPerMinManual.disabled = !manualDropsCheck.checked;
+      computeAndRender();
+    });
+
+    dropsPerMinManual.addEventListener('input', computeAndRender);
+    bagSizeInput.addEventListener('input', computeAndRender);
+    infusionRateInput.addEventListener('input', computeAndRender);
+    needleMode.addEventListener('change', ()=>{
+      if(needleMode.value === 'micro'){ dropFactorSelect.value = '60'; }
+      else if(needleMode.value === 'macro'){ dropFactorSelect.value = '20'; }
+      dropFactorCustom.disabled = true;
+      updateDropFactorUI();
+    });
+    needleLabel.addEventListener('input', ()=>{/*label visible in UI if desired*/});
+
+    function computeAndRender(){
+      const bagMl = Math.max(0, parseFloat(bagSizeInput.value) || 0);
+      let mlPerHour = Math.max(0, parseFloat(infusionRateInput.value) || 0);
+      let dropsPerMin = 0;
+
+      if(manualDropsCheck.checked && dropsPerMinManual.value){
+        dropsPerMin = Math.max(0, parseFloat(dropsPerMinManual.value) || 0);
+        mlPerHour = (dropsPerMin / dropFactor) * 60;
+      } else {
+        // compute drops per minute from ml/hr and drop factor
+        dropsPerMin = (mlPerHour / 60) * dropFactor;
+      }
+
+      // totals
+      const totalDropsInBag = (bagMl * dropFactor);
+      let hoursToEmpty = mlPerHour > 0 ? (bagMl / mlPerHour) : Infinity;
+
+      // friendly time format
+      let timeStr = hoursToEmpty === Infinity ? '—' : formatHours(hoursToEmpty);
+
+      dropsPerMinEl.textContent = roundTo(dropsPerMin,2);
+      mlPerHourEl.textContent = roundTo(mlPerHour,2) + ' ml/h';
+      timeToEmptyEl.textContent = timeStr;
+      totalDropsEl.textContent = Math.round(totalDropsInBag);
+      bagText.textContent = bagMl + ' ml';
+
+      // animate SVG drops according to dropsPerMin
+      startDropAnimation(dropsPerMin);
+    }
+
+    function roundTo(v, d){ return (Math.round(v * Math.pow(10,d))/Math.pow(10,d)).toString(); }
+    function formatHours(hours){
+      if(hours < 1){
+        const mins = Math.round(hours * 60);
+        return mins + ' min';
+      }
+      const h = Math.floor(hours);
+      const m = Math.round((hours - h)*60);
+      if(m===0) return h + ' hr';
+      return h + ' hr ' + m + ' min';
+    }
+
+    // --- SVG drop animation ---
+    let lastDropTimestamp = 0;
+    function startDropAnimation(dropsPerMin){
+      // Clear existing drops
+      dropLayer.innerHTML = '';
+      if(dropIntervalHandle) { clearInterval(dropIntervalHandle); dropIntervalHandle = null; }
+      if(dropsPerMin <= 0) return;
+
+      const intervalMs = 60000 / dropsPerMin; // ms between drops
+
+      // create a repeating interval that spawns a drop element and animates it
+      dropIntervalHandle = setInterval(()=>{
+        spawnDrop();
+      }, Math.max(30, intervalMs));
+
+      // spawn one immediately for responsiveness
+      spawnDrop();
+    }
+
+    function spawnDrop(){
+      const drop = document.createElementNS('http://www.w3.org/2000/svg','circle');
+      drop.setAttribute('r','6');
+      drop.setAttribute('cx','0');
+      drop.setAttribute('cy','0');
+      drop.setAttribute('class','drop');
+      drop.style.opacity = '0.95';
+      dropLayer.appendChild(drop);
+
+      // animate: drop falls down and fades
+      const duration = 800; // ms (visual only; spacing controlled by interval)
+      const start = performance.now();
+      const startY = 0;
+      const endY = 120 + Math.random()*40; // vary path
+      function frame(now){
+        const t = (now - start) / duration;
+        if(t >= 1){
+          // fade and remove
+          dropLayer.removeChild(drop);
+          return;
+        }
+        const eased = easeInCubic(t);
+        drop.setAttribute('cy', startY + (endY * eased));
+        drop.setAttribute('cx', (Math.sin(now/120 + Math.random())*8));
+        drop.style.opacity = String(1 - t);
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }
+    function easeInCubic(t){ return t*t*t; }
+
+    // initial compute
+    computeAndRender();
+  </script>
+</body>
+</html>
