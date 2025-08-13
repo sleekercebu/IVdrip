@@ -6,6 +6,9 @@ let traps;
 let score = 0;
 let scoreText;
 let gameOver = false;
+let gameSpeed;
+const initialGameSpeed = 200;
+const backgroundScrollSpeedFactor = 3 / 200;
 
 const config = {
     type: Phaser.AUTO,
@@ -28,6 +31,7 @@ const config = {
 const game = new Phaser.Game(config);
 
 function preload () {
+    this.load.crossOrigin = 'anonymous';
     // Load the new image assets
     this.load.image('player', 'https://i.postimg.cc/XJyMsshm/DSC05459.jpg');
     this.load.image('doughnut', 'https://static.wikia.nocookie.net/the-snack-encyclopedia/images/9/9b/Donut.png');
@@ -60,6 +64,8 @@ function create () {
 
     scoreText = this.add.text(16, 16, 'Score: 0', { fontSize: '32px', fill: '#FFF' });
 
+    gameSpeed = initialGameSpeed;
+
     // Timed event to spawn doughnuts
     this.time.addEvent({
         delay: 1000,
@@ -67,24 +73,18 @@ function create () {
             const x = Phaser.Math.Between(20, config.width - 20);
             const doughnut = doughnuts.create(x, -50, 'doughnut');
             doughnut.setDisplaySize(48, 48);
-            doughnut.setVelocityY(200);
+            doughnut.setVelocityY(gameSpeed);
             doughnut.setAngularVelocity(Phaser.Math.Between(-100, 100));
             doughnut.refreshBody();
         },
         loop: true
     });
 
-    // Timed event to spawn traps
+    // Start the trap spawning chain
     this.time.addEvent({
         delay: 2500,
-        callback: () => {
-            const x = Phaser.Math.Between(20, config.width - 20);
-            const trap = traps.create(x, -50, 'trap');
-            trap.setDisplaySize(48, 48);
-            trap.setVelocityY(200);
-            trap.refreshBody();
-        },
-        loop: true
+        callback: spawnTrap,
+        callbackScope: this
     });
 
     this.physics.add.overlap(player, doughnuts, collectDoughnut, null, this);
@@ -96,7 +96,7 @@ function update () {
         return;
     }
 
-    background.tilePositionY -= 3;
+    background.tilePositionY -= gameSpeed * backgroundScrollSpeedFactor;
 
     // Player movement
     if (cursors.left.isDown) {
@@ -108,11 +108,26 @@ function update () {
     }
 
     // Clean up off-screen objects
-    doughnuts.getChildren().forEach(doughnut => {
+    doughnuts.getChildren().forEach(function(doughnut) {
         if (doughnut.y > config.height + 50) {
+            score -= 5;
+            scoreText.setText('Score: ' + score);
+
+            let missedText = this.add.text(config.width / 2, config.height / 2, 'Alex missed a doughnut!', { fontSize: '24px', fill: '#ff0000', backgroundColor: 'rgba(255, 255, 255, 0.7)' }).setOrigin(0.5);
+
+            this.tweens.add({
+                targets: missedText,
+                alpha: 0,
+                duration: 1500,
+                ease: 'Power2',
+                onComplete: () => {
+                    missedText.destroy();
+                }
+            });
+
             doughnut.destroy();
         }
-    });
+    }, this);
 
     traps.getChildren().forEach(trap => {
         if (trap.y > config.height + 50) {
@@ -125,6 +140,30 @@ function collectDoughnut(player, doughnut) {
     doughnut.destroy();
     score += 10;
     scoreText.setText('Score: ' + score);
+
+    // Increase game speed every 50 points
+    if (score > 0 && score % 50 === 0) {
+        gameSpeed += 20;
+    }
+}
+
+function spawnTrap() {
+    if (gameOver) { return; } // Stop spawning traps when game is over
+
+    const x = Phaser.Math.Between(20, config.width - 20);
+    const trap = traps.create(x, -50, 'trap');
+    trap.setDisplaySize(48, 48);
+    trap.setVelocityY(gameSpeed);
+    trap.refreshBody();
+
+    // The higher the score, the shorter the delay, capped at 500ms
+    const nextDelay = Math.max(500, 2500 - (score * 2));
+
+    this.time.addEvent({
+        delay: nextDelay,
+        callback: spawnTrap,
+        callbackScope: this
+    });
 }
 
 function hitTrap(player, trap) {
